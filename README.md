@@ -221,12 +221,11 @@ nunca numa cópia local.
 Execute a verificação do projeto no estágio `quality`:
 
 ```powershell
-docker compose --profile quality run --build --rm quality
+.\scripts\quality.ps1
 ```
 
-`--build` mantém a validação explícita: o serviço não monta o código do host;
-Compose reconstrói a imagem com o código atual, com cache, antes dos testes, e
-a suíte roda em paralelo.
+O script serializa as chamadas e executa o serviço `quality` com `--build`.
+O Compose reconstrói a imagem com o código do checkout e a suíte roda em paralelo.
 
 Para mudanças de runtime, também reconstrua a imagem e confira `/health`. Para
 alterações apenas documentais, valide o Compose, links, caminhos, buscas
