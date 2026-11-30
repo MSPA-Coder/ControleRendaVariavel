@@ -7,18 +7,41 @@ $taskName = "ControleRendaVariavel Coletor Local"
 switch ($Action) {
     "Start" {
         if ($PSCmdlet.ShouldProcess($taskName, "iniciar coleta local")) {
-            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-            if ($null -eq $task -or $task.State -ne "Running") {
-                Register-CollectorTask -Name $taskName -Destination local
-                Start-ScheduledTask -TaskName $taskName
+            $mutex = Enter-LocalCollectorMutation
+            try {
+                $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                $previousRunTime = [DateTime]::MinValue
+                if ($null -eq $task -or $task.State -notin @("Running", "Queued")) {
+                    Register-CollectorTask -Name $taskName -Destination local
+                    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                    if ($null -eq $task) { throw "A tarefa '$taskName' não foi registrada." }
+                    $previousRunTime = ($task | Get-ScheduledTaskInfo).LastRunTime
+                    Start-ScheduledTask -TaskName $taskName
+                } else {
+                    $previousRunTime = ($task | Get-ScheduledTaskInfo).LastRunTime
+                }
+                Wait-LocalCollectorStart -Name $taskName -PreviousRunTime $previousRunTime
+                Get-CollectorStatus -Name $taskName
+            } finally {
+                Exit-LocalCollectorMutation -Mutex $mutex
             }
-            Get-CollectorStatus -Name $taskName
         }
     }
     "Stop" {
         if ($PSCmdlet.ShouldProcess($taskName, "encerrar a coleta local")) {
-            Stop-CollectorTask -Name $taskName -Destination local
-            Get-CollectorStatus -Name $taskName
+            $mutex = Enter-LocalCollectorMutation
+            try {
+                $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                if ($null -ne $task -and $task.State -eq "Queued") {
+                    $task = Wait-LocalCollectorQueued -Name $taskName
+                }
+                if ($null -ne $task -and $task.State -eq "Running") {
+                    Stop-CollectorTask -Name $taskName -Destination local
+                }
+                Get-CollectorStatus -Name $taskName
+            } finally {
+                Exit-LocalCollectorMutation -Mutex $mutex
+            }
         }
     }
     "Shortcuts" {

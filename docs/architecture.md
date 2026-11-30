@@ -449,7 +449,11 @@ origem, destino, lock e evento de parada próprios:
 `-Action Stop` sinaliza um evento Windows: a espera pelo próximo prazo
 acorda sem polling, o laço fecha seu provedor e o processo termina. Um ciclo
 em andamento conclui antes de sair. O local parado não mantém um serviço ou
-thread verificando se deve voltar. Início/parada pertencem ao Windows,
+thread verificando se deve voltar. Start e Stop locais compartilham um mutex
+por sessão para serializar mutações concorrentes; Start confirma `Running` em
+até 30 segundos e Stop espera a transição de `Queued` por até 30 segundos. Os
+limites não interrompem o processo à força; consulte Status após timeout porque
+o Agendador ainda pode concluir uma transição. Início/parada pertencem ao Windows,
 nunca aos workers Flask. Os dois processos leem o RTD direto do `IRtdServer`
 do ProfitPro; não há ponte pelo Excel nem escolha de modo.
 

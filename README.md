@@ -168,9 +168,14 @@ Para criar atalhos de iniciar/parar em `.docker-local`, execute
 A tarefa **ControleRendaVariavel Coletor Local** não tem gatilho automático nem
 reinício automático. Repetir Start não abre outro coletor. Stop acorda o
 processo por um evento do Windows e espera concluir o ciclo em andamento antes
-de encerrar. Se o banco local ficar indisponível, o processo local encerra com
-erro e deve ser iniciado novamente após recuperar o ambiente. O remoto continua
-independente.
+de encerrar. Start e Stop locais são serializados entre processos na sessão
+interativa; Start confirma por até 30 segundos que a tarefa chegou a Running,
+e Stop aguarda até 30 segundos se encontrar a tarefa em Queued. Esses limites
+não encerram o processo à força. Se o Start não observar Running, consulte
+Status e o log local antes de decidir a próxima ação; o Agendador pode concluir
+uma transição depois do limite. Se o banco local ficar indisponível, o processo
+encerra com erro e deve ser iniciado novamente após recuperar o ambiente. O
+remoto continua independente.
 
 Os logs ficam em `%LOCALAPPDATA%\ControleRendaVariavel`: `remote-collector.log`
 para os ciclos remotos, `remote-runner.log` para falhas de inicialização e

@@ -10,6 +10,7 @@ sem passar por `use_cases`, porque `use_cases` já toma a trava por dono (`lock_
 a trava de dentro. A trava por dono e a de dentro são camadas; aqui se prova a de dentro.
 """
 
+import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import asdict, replace
 from datetime import date
@@ -18,14 +19,27 @@ from threading import Event
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text, update
+from sqlalchemy import func, select, text, update
 
 from app import db
 from app.accounts import users
-from app.models import OptionPosition, Position, Side, User
+from app.models import (
+    OptionMovementArchive,
+    OptionPosition,
+    OptionPositionMovement,
+    Position,
+    PositionLedgerArchive,
+    PositionMovement,
+    PositionMovementArchive,
+    Side,
+    Transaction,
+    TransactionStatus,
+    User,
+)
 from app.options import closure as options
 from app.positions import closure as stocks
 from app.positions.commands import OptionPositionInput, PositionInput
+from app.positions.reopen import undo_total_closure
 from app.positions.use_cases import close_option, close_stock, register_option, register_stock
 from tests.test_financial_isolation_http import review_case as review_case
 
@@ -53,13 +67,21 @@ def _modelo(instrument):
     return Position if instrument == "stock" else OptionPosition
 
 
-def _com_primeira_operacao_aberta(app, testada, mexer_no_estado):
+def _com_primeira_operacao_aberta(
+    app, testada, mexer_no_estado, *, confirmar_espera_advisory=False,
+    nome_primeira="trava-primeira", nome_segunda="trava-segunda",
+):
     """Roda `testada` enquanto `mexer_no_estado()` segura o estado; devolve (resultado, erro) da testada."""
     preparada, liberar = Event(), Event()
+    identificador = uuid4().hex
+    app_primeira = f"{nome_primeira}-{identificador}"
+    app_segunda = f"{nome_segunda}-{identificador}"
 
     def primeira():
         with app.app_context():
             try:
+                db.session.execute(text("SELECT set_config('application_name', :nome, false)"),
+                                   {"nome": app_primeira})
                 mexer_no_estado()
                 preparada.set()
                 assert liberar.wait(timeout=10)
@@ -70,6 +92,8 @@ def _com_primeira_operacao_aberta(app, testada, mexer_no_estado):
     def segunda():
         with app.app_context():
             try:
+                db.session.execute(text("SELECT set_config('application_name', :nome, false)"),
+                                   {"nome": app_segunda})
                 resultado = testada()
                 db.session.commit()
                 return resultado, None
@@ -83,11 +107,41 @@ def _com_primeira_operacao_aberta(app, testada, mexer_no_estado):
         a = pool.submit(primeira)
         assert preparada.wait(timeout=10)
         b = pool.submit(segunda)
-        # Com a trava a segunda continua esperando; sem ela já terminou.
-        wait([b], timeout=1.5)
+        if confirmar_espera_advisory:
+            _esperar_por_trava_advisory(app, app_segunda, app_primeira)
+        else:
+            # Os ensaios anteriores seguem usando a expectativa de bloqueio existente.
+            wait([b], timeout=1.5)
         liberar.set()
         a.result(timeout=10)
         return b.result(timeout=10)
+
+
+def _esperar_por_trava_advisory(app, espera, bloqueadora):
+    """Confirma no PostgreSQL que a conexão da operação testada espera a primeira."""
+    consulta = text("""
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_stat_activity AS waiting
+            JOIN LATERAL unnest(pg_blocking_pids(waiting.pid)) AS blockers(pid) ON TRUE
+            JOIN pg_stat_activity AS holder ON holder.pid = blockers.pid
+            WHERE waiting.application_name = :espera
+              AND waiting.wait_event_type = 'Lock'
+              AND waiting.wait_event = 'advisory'
+              AND holder.application_name = :bloqueadora
+        )
+    """)
+    limite = time.monotonic() + 10
+    while time.monotonic() < limite:
+        with app.app_context():
+            esperando = db.session.scalar(consulta, {"espera": espera, "bloqueadora": bloqueadora})
+            db.session.rollback()
+        if esperando:
+            return
+        time.sleep(0.05)
+    raise AssertionError(
+        f"PostgreSQL não mostrou {espera} esperando lock advisory mantido por {bloqueadora}."
+    )
 
 
 def _quantidade(app, instrument, position_id):
@@ -275,3 +329,82 @@ def test_reverter_encerramento_parcial_espera_a_linha_da_posicao(review_case, in
 
     assert erro is None
     assert _quantidade(app, instrument, position_id) == Decimal("150")
+
+
+@pytest.mark.parametrize("instrument", INSTRUMENTOS)
+def test_aporte_espera_reabertura_total_e_preserva_a_posicao_restaurada(review_case, instrument):
+    """O aporte concorrente se mescla à posição reaberta, sem duplicar nem perder o extrato.
+
+    A reabertura é o caminho de negócio usado pela exclusão da transação; o
+    aporte percorre o caso de uso normal. A transação da reabertura fica aberta
+    depois de adquirir a trava da chave. Sem essa trava, o aporte lê a chave
+    vazia e os dois inserts disputam o índice único, em vez de o segundo
+    observar e reforçar a posição que acabou de voltar.
+    """
+    app, data = review_case
+    position_id, owner_id = _posicao_com_100(app, data, instrument)
+    fechar = close_stock if instrument == "stock" else close_option
+    registrar = register_stock if instrument == "stock" else register_option
+    modelo = _modelo(instrument)
+    movimento = PositionMovement if instrument == "stock" else OptionPositionMovement
+    arquivo = PositionMovementArchive if instrument == "stock" else OptionMovementArchive
+
+    with app.app_context():
+        encerramento = fechar(position_id, Decimal("12"), date(2026, 7, 10), owner_id=owner_id)
+        transaction_id = encerramento.id
+
+    comando = replace(_command(data, instrument), quantity=Decimal("25"))
+
+    def reabrir():
+        transaction = db.session.get(Transaction, transaction_id)
+        assert transaction is not None
+        return undo_total_closure(transaction, accept_without_extract=False)
+
+    def aportar():
+        resultado = registrar(
+            comando, owner_id=owner_id, token=uuid4().hex,
+            confirm_duplicate=True, confirm_prior_opening=True,
+        )
+        return resultado.position.id, resultado.merged
+
+    resultado, erro = _com_primeira_operacao_aberta(
+        app,
+        aportar,
+        reabrir,
+        confirmar_espera_advisory=True,
+        nome_primeira="reabertura",
+        nome_segunda="aporte",
+    )
+
+    assert erro is None
+    assert resultado == (position_id, True)
+    with app.app_context():
+        assert db.session.scalar(select(func.count()).select_from(modelo).where(
+            modelo.owner_id == owner_id
+        )) == 1
+        position = db.session.get(modelo, position_id)
+        assert position is not None
+        assert (position.quantity, position.average_cost, position.opened_on) == (
+            Decimal("125"), Decimal("10"), date(2026, 6, 10)
+        )
+        movements = list(db.session.scalars(
+            select(movimento).where(
+                getattr(movimento, "position_id" if instrument == "stock" else "option_position_id") == position_id
+            ).order_by(movimento.id)
+        ))
+        assert [(m.kind.value, m.quantity_delta, m.resulting_quantity) for m in movements] == [
+            ("open", Decimal("100"), Decimal("100")),
+            ("increase", Decimal("25"), Decimal("125")),
+        ]
+        transaction = db.session.get(Transaction, transaction_id)
+        assert transaction is not None
+        assert (transaction.status, transaction.closed_on, transaction.quantity) == (
+            TransactionStatus.OPEN, None, Decimal("125")
+        )
+        assert db.session.scalar(select(func.count()).select_from(arquivo).where(
+            arquivo.owner_id == owner_id, arquivo.source_position_id == position_id
+        )) == 0
+        assert db.session.scalar(select(func.count()).select_from(PositionLedgerArchive).where(
+            PositionLedgerArchive.owner_id == owner_id,
+            PositionLedgerArchive.source_position_id == position_id,
+        )) == 0
