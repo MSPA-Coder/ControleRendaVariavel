@@ -35,6 +35,7 @@ No venv, sem banco, o laco rapido e `pytest -q -m "not banco"`.
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
@@ -42,6 +43,25 @@ import pytest
 from psycopg import sql
 
 from app import create_app
+from app.core import domain
+
+
+@pytest.fixture
+def relogio_sao_paulo_na_virada(monkeypatch):
+    """Relógio fixo: 30/11 em UTC, mas 29/11 em São Paulo.
+
+    Injeta o relógio externo ao domínio. O valor esperado pelos testes é a
+    data civil literal, sem repetir a conversão que a aplicação deve fazer.
+    """
+    instante = datetime(2026, 11, 30, 2, 30, tzinfo=UTC)
+
+    class RelogioFixo:
+        @staticmethod
+        def now(fuso):
+            return instante.astimezone(fuso)
+
+    monkeypatch.setattr(domain, "datetime", RelogioFixo)
+    return instante
 
 
 def _banco_inalcancavel() -> object:

@@ -1,6 +1,6 @@
 """Configurações, referências, opções e lotes do coletor pelo HTTP real."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -10,6 +10,7 @@ from test_financial_isolation_http import client_for
 from test_financial_isolation_http import review_case as review_case
 
 from app import db
+from app.core.domain import hoje_no_mercado
 from app.models import (
     AppSetting,
     Broker,
@@ -137,7 +138,7 @@ def test_encerramento_invalido_preserva_saldo_opcao(caso, quantidade, preco):
     app, dados = caso
     cliente, token = client_for(app, dados["ids"][2])
     response = cliente.post(f"/options/positions/{dados['option']}/close", data={
-        "csrf_token": token, "quantity": quantidade, "exit_price": preco, "closed_on": date.today().isoformat(),
+        "csrf_token": token, "quantity": quantidade, "exit_price": preco, "closed_on": hoje_no_mercado().isoformat(),
     })
     assert response.status_code == 302
     with app.app_context():
@@ -150,7 +151,7 @@ def test_opcao_http_reenvio_nao_duplica_aporte_e_ajuste_persiste(caso):
     form = {"csrf_token": token, "submit_token": uuid4().hex, "broker_id": dados["broker"],
             "contract_id": dados["contract"], "portfolio_id": dados["portfolio_ids"][0],
             "quantity": "4", "average_cost": "1.5", "target_price": "2", "side": "C",
-            "opened_on": date.today().isoformat()}
+            "opened_on": hoje_no_mercado().isoformat()}
     for _ in range(2):
         assert cliente.post("/options/positions", data=form).status_code == 302
     with app.app_context():

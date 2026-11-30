@@ -10,6 +10,7 @@ from test_financial_isolation_http import client_for
 from test_financial_isolation_http import review_case as review_case
 
 from app import db
+from app.core.domain import hoje_no_mercado
 from app.models import (
     OptionContract,
     OptionExpiration,
@@ -39,7 +40,7 @@ def _precos(app, ticker_id: int) -> dict[date, Decimal]:
 def test_historico_nao_grava_preco_zero_nem_deixa_zero_apagar_o_fechamento(review_case):
     app, dados = review_case
     ticker_id = dados["ticker_ids"][2]
-    dia = date.today() - timedelta(days=3)
+    dia = hoje_no_mercado() - timedelta(days=3)
     with app.app_context():
         upsert_quote_history([(ticker_id, Decimal("0"), dia, _instante(dia, 9))])
         db.session.commit()
@@ -57,7 +58,7 @@ def test_historico_nao_grava_preco_zero_nem_deixa_zero_apagar_o_fechamento(revie
 def test_tela_da_posicao_abre_com_fechamento_zero_no_historico(review_case):
     app, dados = review_case
     ticker_id = dados["ticker_ids"][2]
-    hoje = date.today()
+    hoje = hoje_no_mercado()
     with app.app_context():
         posicao = Position(
             owner_id=dados["user_ids"][2], broker_id=dados["broker"], ticker_id=ticker_id,
@@ -86,7 +87,7 @@ def test_envio_duplo_de_provento_nao_e_erro_de_servidor(review_case):
     # Mesmo ativo, corretora, tipo, data e valor do provento que o caso já tem.
     formulario = {
         "csrf_token": token, "broker_id": dados["broker"], "ticker_id": dados["ticker"],
-        "amount": "123.45", "payment_date": date.today().isoformat(), "kind": "dividendo",
+        "amount": "123.45", "payment_date": hoje_no_mercado().isoformat(), "kind": "dividendo",
     }
 
     resposta = cliente.post("/dividends", data=formulario)

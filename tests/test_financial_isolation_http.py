@@ -1,5 +1,5 @@
 """Isolamento financeiro exercitado por HTTP com sessão e CSRF reais."""
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from html.parser import HTMLParser
 from uuid import uuid4
@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import delete
 
 from app import db
+from app.core.domain import hoje_no_mercado
 from app.models import (
     Broker,
     Dividend,
@@ -47,6 +48,7 @@ class TokenParser(HTMLParser):
 def review_case(app_com_banco):
     app = app_com_banco
     suffix = uuid4().hex[:8]
+    hoje = hoje_no_mercado()
     with app.app_context():
         users = [User(username=f'review-{suffix}-{i}', role=role, is_active_user=True,
                       must_change_password=False) for i, role in enumerate(['operador', 'admin', 'operador'])]
@@ -56,7 +58,7 @@ def review_case(app_com_banco):
         tickers = [Ticker(symbol=f'R{suffix}{i}', trading_name=f'Review asset {i}',
                           market=Market.B3, currency='BRL', rtd_market_code='B') for i in range(3)]
         expiry = OptionExpiration(call_code=suffix[:5], put_code=suffix[3:8],
-                                  exercise_date=date.today() + timedelta(days=2000 + int(suffix[:3], 16)))
+                                  exercise_date=hoje + timedelta(days=2000 + int(suffix[:3], 16)))
         db.session.add_all([*users, broker, *tickers, expiry])
         db.session.flush()
         portfolios = [Portfolio(owner_id=u.id, name=f'PRIVATE-{suffix}-{i}', currency='BRL')
@@ -68,16 +70,16 @@ def review_case(app_com_banco):
         owner = users[2]
         position = Position(owner_id=owner.id, broker_id=broker.id, ticker_id=tickers[0].id,
                             portfolio_id=portfolios[2].id, quantity=Decimal('17'), average_cost=Decimal('23'),
-                            target_multiplier=1, side=Side.BUY, opened_on=date.today())
+                            target_multiplier=1, side=Side.BUY, opened_on=hoje)
         option = OptionPosition(owner_id=owner.id, broker_id=broker.id, contract_id=contract.id,
                                 portfolio_id=portfolios[2].id, quantity=Decimal('19'), average_cost=Decimal('2'),
-                                side=Side.BUY, opened_on=date.today())
+                                side=Side.BUY, opened_on=hoje)
         dividend = Dividend(owner_id=owner.id, broker_id=broker.id, ticker_id=tickers[0].id,
-                            amount=Decimal('123.45'), payment_date=date.today(), kind=IncomeKind.DIVIDENDO,
+                            amount=Decimal('123.45'), payment_date=hoje, kind=IncomeKind.DIVIDENDO,
                             notes=f'PRIVATE-DIVIDEND-{suffix}')
         transaction = Transaction(owner_id=owner.id, broker_id=broker.id, ticker_id=tickers[0].id,
                                   portfolio_id=portfolios[2].id, quantity=3, average_cost=10,
-                                  exit_price=11, opened_on=date.today(), closed_on=date.today(),
+                                  exit_price=11, opened_on=hoje, closed_on=hoje,
                                   result=3, notes=f'PRIVATE-TRANSACTION-{suffix}')
         db.session.add_all([position, option, dividend, transaction])
         db.session.commit()
@@ -204,7 +206,7 @@ def test_create_edit_delete_preserves_quote_entitlement_without_adopting_posted_
     client, token = client_for(app, data['ids'][0])
     form = {'csrf_token': token, 'submit_token': uuid4().hex, 'owner_id': data['user_ids'][2], 'broker_id': data['broker'],
                 'ticker_id': data['ticker_ids'][0], 'portfolio_id': data['portfolio_ids'][0],
-                'quantity': '4', 'average_cost': '10', 'side': 'C', 'opened_on': date.today().isoformat(),
+                'quantity': '4', 'average_cost': '10', 'side': 'C', 'opened_on': hoje_no_mercado().isoformat(),
                 'target_multiplier': '1.5'}
     response = client.post('/positions', data=form)
     assert response.status_code == 302, response.get_data(as_text=True)[:500]
@@ -236,7 +238,7 @@ def test_foreign_portfolio_cannot_be_linked_and_invalid_form_ids_are_rejected(re
     client, token = client_for(app, data['ids'][0])
     form = {'csrf_token': token, 'broker_id': data['broker'], 'ticker_id': data['ticker'],
             'portfolio_id': data['portfolio'], 'quantity': '4', 'average_cost': '10',
-            'side': 'C', 'opened_on': date.today().isoformat(),
+            'side': 'C', 'opened_on': hoje_no_mercado().isoformat(),
             'target_multiplier': '1.5'}
     assert client.post('/positions', data=form).status_code == 422
     form['portfolio_id'] = data['portfolio_ids'][0]
@@ -266,7 +268,7 @@ def test_option_history_remains_visible_without_granting_underlying_access(revie
         'csrf_token': token, 'submit_token': uuid4().hex, 'owner_id': data['user_ids'][2], 'broker_id': data['broker'],
         'contract_id': data['contract'], 'portfolio_id': data['portfolio_ids'][0],
         'quantity': '2', 'average_cost': '1', 'target_price': '', 'side': 'C',
-        'opened_on': date.today().isoformat(),
+        'opened_on': hoje_no_mercado().isoformat(),
     })
     assert response.status_code == 302
     with app.app_context():
@@ -296,9 +298,9 @@ def test_edit_historical_facts_preserves_both_ticker_entitlements(review_case, e
     form = {
         'csrf_token': token, 'broker_id': data['broker'], 'ticker_id': data['ticker'],
         'portfolio_id': data['portfolio_ids'][0], 'owner_id': data['user_ids'][2],
-        'amount': '4', 'payment_date': date.today().isoformat(), 'quantity': '1',
+        'amount': '4', 'payment_date': hoje_no_mercado().isoformat(), 'quantity': '1',
         'average_cost': '10', 'exit_price': '11', 'side': 'C',
-        'opened_on': date.today().isoformat(), 'closed_on': date.today().isoformat(),
+        'opened_on': hoje_no_mercado().isoformat(), 'closed_on': hoje_no_mercado().isoformat(),
     }
     assert client.post(endpoint, data=form).status_code == 302
     with app.app_context():

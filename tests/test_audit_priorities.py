@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from flask import render_template
 
+from app.core.domain import hoje_no_mercado
 from app.models import Broker, OptionContract, Portfolio, Ticker
 from app.routes import dividends, helpers, options, quotes, transactions
 
@@ -21,7 +22,7 @@ def _reference(model, identifier):
 
 
 def test_closed_transaction_rejects_future_dates(app, monkeypatch):
-    future = (date.today() + timedelta(days=1)).isoformat()
+    future = (hoje_no_mercado() + timedelta(days=1)).isoformat()
     monkeypatch.setattr(transactions.db.session, "get", _reference)
     form = {
         "broker_id": "1",
@@ -47,7 +48,7 @@ def test_received_dividend_rejects_future_payment(app, monkeypatch):
         "broker_id": "1",
         "ticker_id": "2",
         "amount": "10",
-        "payment_date": (date.today() + timedelta(days=1)).isoformat(),
+        "payment_date": (hoje_no_mercado() + timedelta(days=1)).isoformat(),
         "kind": "dividendo",
     }
     with (
@@ -60,7 +61,7 @@ def test_received_dividend_rejects_future_payment(app, monkeypatch):
 def test_new_option_position_rejects_expired_contract(app, monkeypatch):
     expired_contract = SimpleNamespace(
         id=2,
-        expiration=SimpleNamespace(exercise_date=date.today() - timedelta(days=1)),
+        expiration=SimpleNamespace(exercise_date=hoje_no_mercado() - timedelta(days=1)),
         ticker_ref=SimpleNamespace(symbol="OPCAO", currency="BRL"),
     )
 
@@ -78,7 +79,7 @@ def test_new_option_position_rejects_expired_contract(app, monkeypatch):
         "average_cost": "1",
         "target_price": "",
         "side": "C",
-        "opened_on": date.today().isoformat(),
+        "opened_on": hoje_no_mercado().isoformat(),
         "portfolio_id": "3",
     }
     with app.test_request_context("/options/positions", method="POST", data=form):
@@ -97,7 +98,7 @@ def test_manual_quote_rejects_zero_before_touching_database(app, monkeypatch):
     monkeypatch.setattr(quotes, "_quote_management_response", lambda ticker_id: str(ticker_id))
     form = {
         "ticker_id": "2",
-        "recorded_date": date.today().isoformat(),
+        "recorded_date": hoje_no_mercado().isoformat(),
         "price": "0",
     }
     with app.test_request_context("/quotes", method="POST", data=form):

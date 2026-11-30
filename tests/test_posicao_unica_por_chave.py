@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app import db
+from app.core.domain import hoje_no_mercado
 from app.models import Broker, Market, Portfolio, Position, PositionMovementKind, Side, Ticker, User
 from app.positions.closure import conflicting_position, create_or_merge_position
 from tests.test_financial_isolation_http import client_for
@@ -223,7 +224,7 @@ def test_tela_recusa_edicao_que_colide_com_422(review_case):
     form = {
         "csrf_token": token, "submit_token": uuid4().hex, "broker_id": data["broker"], "ticker_id": data["ticker_ids"][0],
         "portfolio_id": data["portfolio_ids"][0], "quantity": "4", "average_cost": "10", "side": "C",
-        "opened_on": date.today().isoformat(), "target_multiplier": "1.5",
+        "opened_on": hoje_no_mercado().isoformat(), "target_multiplier": "1.5",
     }
     assert client.post("/positions", data=form).status_code == 302
     assert client.post("/positions", data={**form, "submit_token": uuid4().hex, "ticker_id": data["ticker_ids"][2]}).status_code == 302

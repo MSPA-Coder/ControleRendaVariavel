@@ -21,7 +21,9 @@ from app.models import (
 )
 from app.quotes import history
 
-HOJE = date.today()
+HOJE = date(2026, 11, 29)
+
+pytestmark = pytest.mark.usefixtures("relogio_sao_paulo_na_virada")
 
 
 class _Rows(list):

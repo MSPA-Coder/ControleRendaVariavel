@@ -12,6 +12,7 @@ from test_importacao_desde_a_posicao import yahoo as yahoo
 from test_riscos_http_postgres import caso as caso
 
 from app import db
+from app.core.domain import hoje_no_mercado
 from app.models import (
     Broker,
     OptionContract,
@@ -139,7 +140,7 @@ def test_vencimento_e_contrato_novos_aceitam_edicao_e_exclusao(caso):
     cliente, token = client_for(app, dados["ids"][1])
     codigo = uuid4().hex[:4].upper()
     form = {"csrf_token": token, "call_code": "Q" + codigo, "put_code": "Z" + codigo,
-            "exercise_date": (date.today() + timedelta(days=10000 + int(codigo, 16))).isoformat()}
+            "exercise_date": (hoje_no_mercado() + timedelta(days=10000 + int(codigo, 16))).isoformat()}
     eid = cid = None
     try:
         assert cliente.post("/tables/options/expirations", data=form).status_code == 302
@@ -174,7 +175,7 @@ def test_preco_historico_invalido_nao_persiste(caso, valor):
     app, dados = caso
     cliente, token = client_for(app, dados["ids"][1])
     assert cliente.post("/quotes", data={"csrf_token": token, "ticker_id": dados["ticker"],
-                                         "recorded_date": date.today().isoformat(), "price": valor}).status_code == 302
+                                         "recorded_date": hoje_no_mercado().isoformat(), "price": valor}).status_code == 302
     with app.app_context():
         assert db.session.scalar(select(QuoteHistory).where(QuoteHistory.ticker_id == dados["ticker"])) is None
 
@@ -182,7 +183,7 @@ def test_preco_historico_invalido_nao_persiste(caso, valor):
 def test_cotacao_manual_upsert_e_exclusao_por_dia(caso):
     app, dados = caso
     cliente, token = client_for(app, dados["ids"][1])
-    form = {"csrf_token": token, "ticker_id": dados["ticker"], "recorded_date": date.today().isoformat(), "price": "12.50"}
+    form = {"csrf_token": token, "ticker_id": dados["ticker"], "recorded_date": hoje_no_mercado().isoformat(), "price": "12.50"}
     for preco in ("12.50", "13.12345678"):
         assert cliente.post("/quotes", data={**form, "price": preco}).status_code == 302
     with app.app_context():
@@ -191,6 +192,38 @@ def test_cotacao_manual_upsert_e_exclusao_por_dia(caso):
     assert cliente.post("/quotes/delete-by-date", data=form).status_code == 302
     with app.app_context():
         assert db.session.scalar(select(QuoteHistory).where(QuoteHistory.ticker_id == dados["ticker"])) is None
+
+
+def test_cotacao_http_aceita_hoje_em_sao_paulo_e_recusa_amanha_utc(caso, relogio_sao_paulo_na_virada):
+    """Às 02:30 UTC, hoje no mercado ainda é 29/11; 30/11 continua futuro."""
+    app, dados = caso
+    cliente, token = client_for(app, dados["ids"][1])
+    hoje_sp = date(2026, 11, 29)
+    amanha_utc = date(2026, 11, 30)
+
+    resposta = cliente.post(
+        "/quotes", data={"csrf_token": token, "ticker_id": dados["ticker"],
+                         "recorded_date": hoje_sp.isoformat(), "price": "12.50"},
+    )
+    assert resposta.status_code == 302
+    with app.app_context():
+        linha = db.session.scalar(select(QuoteHistory).where(
+            QuoteHistory.ticker_id == dados["ticker"], QuoteHistory.recorded_date == hoje_sp,
+        ))
+        assert linha is not None and linha.price == Decimal("12.50000000")
+
+    resposta = cliente.post(
+        "/quotes", data={"csrf_token": token, "ticker_id": dados["ticker"],
+                         "recorded_date": amanha_utc.isoformat(), "price": "13.00"},
+    )
+    assert resposta.status_code == 302
+    with cliente.session_transaction() as sessao:
+        assert any(categoria == "error" and "não pode estar no futuro" in mensagem
+                   for categoria, mensagem in sessao.get("_flashes", []))
+    with app.app_context():
+        assert db.session.scalar(select(QuoteHistory).where(
+            QuoteHistory.ticker_id == dados["ticker"], QuoteHistory.recorded_date == amanha_utc,
+        )) is None
 
 
 def test_falha_do_coletor_e_recuperacao_preservam_protocolo(caso):
@@ -216,7 +249,7 @@ def test_importacao_http_persiste_parcial_nao_duplica_nem_sobrescreve_observacao
     cliente, token = client_for(app, dados["ids"][1])
     # Dois dias úteis já encerrados: sábado e domingo não têm pregão, e a
     # importação não os grava.
-    dia = date.today() - timedelta(days=3)
+    dia = hoje_no_mercado() - timedelta(days=3)
     while dia.isoweekday() > 5:
         dia -= timedelta(days=1)
     anterior = dia - timedelta(days=1)
