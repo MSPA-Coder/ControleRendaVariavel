@@ -72,7 +72,7 @@ def _com_primeira_operacao_aberta(
     nome_primeira="trava-primeira", nome_segunda="trava-segunda",
 ):
     """Roda `testada` enquanto `mexer_no_estado()` segura o estado; devolve (resultado, erro) da testada."""
-    preparada, liberar = Event(), Event()
+    preparada, liberar, confirmar = Event(), Event(), Event()
     identificador = uuid4().hex
     app_primeira = f"{nome_primeira}-{identificador}"
     app_segunda = f"{nome_segunda}-{identificador}"
@@ -84,8 +84,11 @@ def _com_primeira_operacao_aberta(
                                    {"nome": app_primeira})
                 mexer_no_estado()
                 preparada.set()
-                assert liberar.wait(timeout=10)
-                db.session.commit()
+                assert liberar.wait(timeout=20)
+                if confirmar.is_set():
+                    db.session.commit()
+                else:
+                    db.session.rollback()
             finally:
                 db.session.remove()
 
@@ -105,14 +108,20 @@ def _com_primeira_operacao_aberta(
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         a = pool.submit(primeira)
-        assert preparada.wait(timeout=10)
-        b = pool.submit(segunda)
-        if confirmar_espera_advisory:
-            _esperar_por_trava_advisory(app, app_segunda, app_primeira)
-        else:
-            # Os ensaios anteriores seguem usando a expectativa de bloqueio existente.
-            wait([b], timeout=1.5)
-        liberar.set()
+        try:
+            if not preparada.wait(timeout=10):
+                if a.done():
+                    a.result()
+                raise AssertionError("A primeira operação não preparou o estado dentro do prazo.")
+            b = pool.submit(segunda)
+            if confirmar_espera_advisory:
+                _esperar_por_trava_advisory(app, app_segunda, app_primeira)
+            else:
+                # Os ensaios anteriores seguem usando a expectativa de bloqueio existente.
+                wait([b], timeout=1.5)
+            confirmar.set()
+        finally:
+            liberar.set()
         a.result(timeout=10)
         return b.result(timeout=10)
 

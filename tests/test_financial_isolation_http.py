@@ -24,6 +24,7 @@ from app.models import (
     Position,
     PositionLedgerArchive,
     PositionMovement,
+    PositionMovementArchive,
     Side,
     Ticker,
     Transaction,
@@ -96,7 +97,8 @@ def review_case(app_com_banco):
         with app.app_context():
             db.session.rollback()
             for model in (PositionMovement, OptionPositionMovement, PositionLedgerArchive,
-                          OptionMovementArchive, Transaction, Position, OptionPosition, Dividend, Portfolio):
+                          PositionMovementArchive, OptionMovementArchive, Transaction, Position,
+                          OptionPosition, Dividend, Portfolio):
                 db.session.execute(delete(model).where(model.owner_id.in_(result['user_ids'])))
             for model in (UserPreference, UserTickerEntitlement):
                 db.session.execute(delete(model).where(model.user_id.in_(result['user_ids'])))
