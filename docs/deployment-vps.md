@@ -173,18 +173,7 @@ memória dos workers não deve ser tratado como limite global.
 
 ### Publicação pelo GitHub
 
-O VPS espelha o `main`. Publique a mudança neste fluxo, a partir da máquina de
-desenvolvimento, sem PR e sem esperar nada:
-
-```bash
-docker compose --profile quality run --build --rm quality
-git add <arquivos>
-git commit -m "Descreve a mudança"
-git push origin main
-```
-
-A verificação completa na máquina é a que vale. A CI do GitHub roda depois de
-cada push só como aviso e não bloqueia nada; se falhar, investigue. A regra do
+O VPS espelha o `main`. Rode `docker compose --profile quality run --build --rm quality` em uma branch temporária e aguarde a CI do PR antes do merge. A regra do
 `main` continua impedindo apagá-lo ou reescrever o histórico: nada de push
 forçado nem de rebase do `main`. O Dependabot continua por PR, com merge
 manual.
