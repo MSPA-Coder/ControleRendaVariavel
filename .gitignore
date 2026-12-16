@@ -80,3 +80,13 @@ Thumbs.db
 .docker-local/
 tmp/
 .browser-results/
+
+# Proteção local
+!.env.*.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.dump
+*.sqlite3-*
+*.local.json
